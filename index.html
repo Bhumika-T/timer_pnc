@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hackathon Timer</title>
+<style>
+  :root {
+    --bg: #05070b;
+    --fg: #e8edf5;
+    --dim: #5a6473;
+    --accent: #4f8cff;
+    --danger: #ff5d5d;
+    --btn-bg: #111725;
+    --btn-border: #1f2839;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: radial-gradient(130% 110% at 50% 0%, #0b1018 0%, var(--bg) 62%);
+    color: var(--fg);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  #stage {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+  }
+
+  #time {
+    font-size: clamp(56px, min(19vw, 42vh), 420px);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+    line-height: 1;
+    white-space: nowrap;
+    background: linear-gradient(180deg, #ffffff 25%, #9cc0ff 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    filter: drop-shadow(0 0 3vw rgba(79, 140, 255, 0.28));
+    transition: filter 0.3s;
+  }
+
+  #status {
+    margin-top: 3vh;
+    height: 1.6em;
+    font-size: clamp(12px, 1.5vw, 18px);
+    letter-spacing: 0.4em;
+    text-transform: uppercase;
+    color: var(--danger);
+    opacity: 0;
+    transition: opacity 0.3s;
+  }
+
+  body.done #time {
+    background: linear-gradient(180deg, #ffe1e1 10%, #ff5d5d 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    filter: drop-shadow(0 0 4vw rgba(255, 93, 93, 0.35));
+    animation: pulse 0.9s ease-in-out infinite alternate;
+  }
+  body.done #status { opacity: 1; }
+  @keyframes pulse {
+    from { opacity: 1; }
+    to   { opacity: 0.35; }
+  }
+
+  #controls {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 2.4vh 3vw 4.5vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    opacity: 0;
+    transform: translateY(12px);
+    pointer-events: none;
+    transition: opacity 0.45s ease, transform 0.45s ease;
+  }
+  body.active #controls {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+  body { cursor: none; }
+  body.active { cursor: default; }
+
+  #controls .row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  #controls .gap { width: 26px; }
+
+  button {
+    font: inherit;
+    font-size: clamp(13px, 1.25vw, 16px);
+    color: var(--fg);
+    background: var(--btn-bg);
+    border: 1px solid var(--btn-border);
+    border-radius: 999px;
+    padding: 12px 20px;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s, color 0.15s;
+  }
+  button:hover { border-color: var(--accent); }
+  button:active { transform: translateY(1px); }
+
+  #start {
+    font-weight: 600;
+    min-width: 150px;
+    padding: 14px 34px;
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #061021;
+    font-size: clamp(14px, 1.4vw, 18px);
+  }
+  #start:hover { background: #6a9dff; }
+  body.running #start { background: var(--btn-bg); border-color: var(--accent); color: var(--accent); }
+
+  @media (max-width: 640px) {
+    #time { font-size: min(22vw, 42vh); }
+    #controls { padding-bottom: 5vh; }
+    #controls .row:first-child {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      width: 100%;
+      max-width: 420px;
+    }
+    #controls .gap { display: none; }
+    #start { grid-column: 1 / -1; width: 100%; }
+    button { padding: 12px 10px; }
+  }
+</style>
+</head>
+<body>
+
+<main id="stage">
+  <div id="time">12:00:00</div>
+  <div id="status">Time's up</div>
+</main>
+
+<section id="controls">
+  <div class="row">
+    <button data-delta="-3600000">&minus; 1h</button>
+    <button data-delta="-600000">&minus; 10m</button>
+    <button data-delta="-60000">&minus; 1m</button>
+    <span class="gap"></span>
+    <button id="start">Start</button>
+    <span class="gap"></span>
+    <button data-delta="60000">+ 1m</button>
+    <button data-delta="600000">+ 10m</button>
+    <button data-delta="3600000">+ 1h</button>
+  </div>
+</section>
+
+<script>
+  const DEFAULT_MS = 12 * 60 * 60 * 1000;
+  const HIDE_DELAY_MS = 3000;
+
+  const timeEl = document.getElementById('time');
+  const startBtn = document.getElementById('start');
+  const body = document.body;
+
+  let remaining = DEFAULT_MS;
+  let endAt = null;
+  let running = false;
+  let rafId = 0;
+  let hideTimer = 0;
+  let lastText = '';
+
+  function format(ms) {
+    const total = Math.max(0, Math.ceil(ms / 1000));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    return String(h).padStart(2, '0') + ':' +
+           String(m).padStart(2, '0') + ':' +
+           String(s).padStart(2, '0');
+  }
+
+  function render() {
+    const text = format(remaining);
+    if (text === lastText) return;
+    lastText = text;
+    timeEl.textContent = text;
+    document.title = text + ' — Hackathon';
+  }
+
+  function finish() {
+    running = false;
+    cancelAnimationFrame(rafId);
+    remaining = 0;
+    render();
+    body.classList.remove('running');
+    body.classList.add('done');
+    startBtn.textContent = 'Start';
+  }
+
+  function loop() {
+    remaining = Math.max(0, endAt - Date.now());
+    if (remaining <= 0) { finish(); return; }
+    render();
+    rafId = requestAnimationFrame(loop);
+  }
+
+  function start() {
+    if (running || remaining <= 0) return;
+    endAt = Date.now() + remaining;
+    running = true;
+    body.classList.remove('done');
+    body.classList.add('running');
+    startBtn.textContent = 'Pause';
+    render();
+    loop();
+    bumpActivity();
+  }
+
+  function pause() {
+    if (!running) return;
+    remaining = Math.max(0, endAt - Date.now());
+    running = false;
+    cancelAnimationFrame(rafId);
+    body.classList.remove('running');
+    startBtn.textContent = 'Start';
+    render();
+  }
+
+  function toggle() {
+    running ? pause() : start();
+  }
+
+  function reset() {
+    running = false;
+    cancelAnimationFrame(rafId);
+    remaining = DEFAULT_MS;
+    endAt = null;
+    body.classList.remove('done', 'running');
+    startBtn.textContent = 'Start';
+    render();
+  }
+
+  function adjust(deltaMs) {
+    if (running) {
+      endAt = endAt + deltaMs;
+      if (endAt <= Date.now()) { finish(); return; }
+    } else {
+      remaining = Math.max(0, remaining + deltaMs);
+      body.classList.remove('done');
+    }
+    bumpActivity();
+    render();
+  }
+
+  function bumpActivity() {
+    body.classList.add('active');
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => body.classList.remove('active'), HIDE_DELAY_MS);
+  }
+
+  function toggleFullscreen() {
+    if (document.fullscreenElement) {
+      document.exitFullscreen();
+    } else {
+      document.documentElement.requestFullscreen().catch(() => {});
+    }
+  }
+
+  startBtn.addEventListener('click', toggle);
+  document.querySelectorAll('[data-delta]').forEach(btn => {
+    btn.addEventListener('click', () => adjust(Number(btn.dataset.delta)));
+  });
+
+  document.addEventListener('mousemove', bumpActivity);
+  document.addEventListener('pointerdown', bumpActivity);
+  document.addEventListener('touchstart', bumpActivity, { passive: true });
+  document.documentElement.addEventListener('mouseleave', () => {
+    clearTimeout(hideTimer);
+    body.classList.remove('active');
+  });
+
+  document.addEventListener('keydown', e => {
+    bumpActivity();
+    if (e.code === 'Space') { e.preventDefault(); toggle(); }
+    else if (e.key === 'r' || e.key === 'R') reset();
+    else if (e.key === 'f' || e.key === 'F') toggleFullscreen();
+  });
+
+  document.getElementById('stage').addEventListener('dblclick', toggleFullscreen);
+
+  render();
+</script>
+</body>
+</html>
